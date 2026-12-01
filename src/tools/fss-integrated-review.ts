@@ -26,6 +26,11 @@ export function reviewIntegrated(p:z.infer<typeof IntegratedReviewSchema>){
  if(p.allocation_basis!=='proportion_of_total_underlying_shares')blockers.push('ALLOCATION_DENOMINATOR_NOT_ESTABLISHED')
  const h=p.ownership
  if(!p.issue_date||!p.issue_date_source||!h||h.as_of!==p.issue_date||h.issuer_code!==l.issuerCode||h.issue_sequence!==l.issueSequence||p.issue_date>l.asOf)blockers.push('ISSUE_DATE_OWNERSHIP_NOT_ESTABLISHED')
+ const payment=f.fields.find(x=>x.code==='PYM_DT')
+ const paymentDate=payment?.state==='VALUE_PRESENT'?normalizeDate(payment.evidence[0].value.trim()):null
+ const paymentUnit=payment?.evidence[0]?.unitValue
+ if(!paymentDate||(paymentUnit&&normalizeDate(paymentUnit)!==paymentDate))blockers.push('PAYMENT_DATE_NOT_ESTABLISHED')
+ else if(p.issue_date&&paymentDate!==p.issue_date)blockers.push('ISSUE_PAYMENT_DATE_MISMATCH_REVIEW')
  if(h&&(new Set(h.holders.map(x=>x.actor)).size!==h.holders.length||h.holders.some(x=>x.owned_shares>h.outstanding_shares)||h.holders.reduce((n,x)=>n+BigInt(x.owned_shares),0n)>BigInt(h.outstanding_shares)))blockers.push('INCONSISTENT_OWNERSHIP_COUNTS')
  const sharesField=f.fields.find(x=>x.code==='STK_CNT');const value=sharesField?.state==='VALUE_PRESENT'?sharesField.evidence[0].value.trim():''
  const shares=/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value)?BigInt(value.replace(/,/g,'')):0n

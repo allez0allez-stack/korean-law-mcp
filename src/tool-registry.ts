@@ -898,6 +898,38 @@ export function findOversizedArg(value: unknown, key = "", depth = 0): string | 
   return null
 }
 
+/** FSS tables contain long value cells and correction headers. Keep the exception
+ * scoped to this tool and exact schema paths, including execute_tool. */
+function fssParams(name: string, args: unknown): unknown {
+  if (name === "fss_disclosure_form") return args
+  if (name === "execute_tool" && args && typeof args === "object" && "tool_name" in args && args.tool_name === "fss_disclosure_form" && "params" in args) return args.params
+  return undefined
+}
+export function findToolOversizedArg(name: string, args: unknown): string | null {
+  const params = fssParams(name, args)
+  if (params === undefined) return findOversizedArg(args)
+  let nodes = 0, chars = 0
+  function walk(v: unknown, path: string, depth: number): string | null {
+    if (++nodes > 100_000 || depth > 16) return "FSS input complexity limit"
+    if (typeof v === "string") {
+      chars += v.length
+      if (chars > 400_000) return "FSS total text limit (400000 characters)"
+      const key = path.split(".").at(-1) ?? ""
+      const limit = /^(?:(?:filing|before|after)\.)?rows\.\[\]\.\[\]\.value$/.test(path) ? 24_000
+        : /^(?:lineage\.)?records\.\[\]\.header_excerpt$/.test(path) ? 12_000
+        : LONG_ARG_KEYS.has(key) ? MAX_TEXT_ARG_CHARS : SHORT_ARG_KEYS.has(key) ? MAX_SHORT_ARG_CHARS : MAX_ARG_CHARS
+      return v.length > limit ? `${path} ${v.length}자 (상한 ${limit}자)` : null
+    }
+    if (v === null || typeof v !== "object") return null
+    for (const [k, child] of Object.entries(v)) {
+      const hit = walk(child, path + (path ? "." : "") + (Array.isArray(v) ? "[]" : k), depth + 1)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(params, "", 0)
+}
+
 /** 출력 최종 게이트: 키 마스킹 → 길이 절단 (마스킹이 길이를 늘리지 않으므로 이 순서가 안전) */
 function finalizeText(text: string, maxChars: number, args?: Record<string, unknown>): string {
   return truncateResponse(maskToolText(text, args), maxChars)
@@ -930,7 +962,7 @@ export function registerTools(
 
       try {
         throwIfRequestCancelled()
-        const oversized = findOversizedArg(args)
+        const oversized = findToolOversizedArg(name, args)
         if (oversized) {
           throw new LawApiError(`인자가 너무 깁니다: ${oversized}`, ErrorCodes.INVALID_PARAM, [
             `조문·별표 번호는 ${MAX_SHORT_ARG_CHARS}자, 법령명·검색어는 ${MAX_ARG_CHARS}자, 본문(text)은 ${MAX_TEXT_ARG_CHARS}자까지 받습니다. 필요한 부분만 잘라 다시 호출하세요.`,
@@ -939,8 +971,13 @@ export function registerTools(
         const input = tool.schema.parse(args)
         const result = await tool.handler(apiClient, input)
         throwIfRequestCancelled()
+        const raw = result.content.map(content => content.text).join("\n")
+        // Do not return a truncated, invalid JSON document as a successful FSS review.
+        if (fssParams(name, args) !== undefined && raw.trimStart().startsWith("{") && raw.length > executionLimits.maxToolResponseChars) {
+          return {isError:true,content:[{type:"text" as const,text:JSON.stringify({status:"RESPONSE_LIMIT_EXCEEDED",complianceDetermined:false,requiredChars:raw.length,maxChars:executionLimits.maxToolResponseChars,note:"Use narrower supplied evidence or separate review modes. No partial review result returned."})}]}
+        }
         const text = finalizeText(
-          result.content.map(content => content.text).join("\n"),
+          raw,
           executionLimits.maxToolResponseChars,
           args,
         )
