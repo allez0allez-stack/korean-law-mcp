@@ -5,7 +5,7 @@
 
 import { z } from "zod"
 import { LawApiClient } from "./api-client.js"
-import { allTools, findOversizedArg } from "../tool-registry.js"
+import { allTools, findToolOversizedArg } from "../tool-registry.js"
 import { maskToolText } from "./tool-output.js"
 import { routeQuery, type RouteResult } from "./query-router.js"
 import { SEARCH_DETAIL_CHAINS } from "./tool-chain-config.js"
@@ -45,7 +45,7 @@ export async function executeTool(
   }
 
   try {
-    const oversized = findOversizedArg(params)
+    const oversized = findToolOversizedArg(toolName, params)
     if (oversized) throw new Error(`인자가 너무 깁니다: ${oversized}`)
     const parsed = tool.schema.parse(params)
     const result = await tool.handler(apiClient, parsed) as ToolResponse

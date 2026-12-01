@@ -18,6 +18,8 @@ import { V3_EXPOSED, TOOL_TITLES } from "./lib/tool-profiles.js"
 import { searchDecisions, SearchDecisionsSchema, getDecisionText, GetDecisionTextSchema } from "./tools/unified-decisions.js"
 
 // Tool imports
+import { fssDisclosureForm, FssDisclosureFormSchema } from "./tools/fss-disclosure-form.js"
+import { kofiaSanctionScenario, KofiaSanctionScenarioSchema } from "./tools/kofia-sanction-scenario.js"
 import { kofiaSanctionBase, KofiaSanctionBaseSchema } from "./tools/kofia-sanction-base.js"
 import { continueDelegationTrace, ContinueDelegationSchema } from "./tools/recursive-admin-delegation.js"
 import { searchLaw, SearchLawSchema } from "./tools/search.js"
@@ -734,6 +736,19 @@ export const allTools: McpTool[] = [
     schema: KofiaSanctionBaseSchema,
     handler: kofiaSanctionBase
   },
+  {
+    name: "kofia_sanction_scenario",
+    description: "[금융투자 자율규제] 고정 20261112 별표 1·1-2 IPO/무보증사채 가중·감면, 복수 심의, 환매비율, 확약위반 경제적 이익, 사전청약 기본기간 및 재량 상한 시나리오. 현행성·최종 제재 미확정.",
+    schema: KofiaSanctionScenarioSchema,
+    handler: kofiaSanctionScenario
+  },
+
+  {
+    name: "fss_disclosure_form",
+    description: "[금감원 공시서식] 제공된 20260930 CB/BW/EB 별지 38-24~26 원문 파싱 행·기재상 주의 검색 및 20261113 IPO 개정 범위. mode=form / amendment_scope / regulatory_basis(법령·금융위 고시 공식 조문 연결) / filing_review(제공 DART CB/BW/EB 주요 표 검토) / term_review(CB/BW 콜옵션·가격 산술 시나리오) / market_review(KRX 제공 일별 거래대금·거래량 기준) / filing_compare(제공 공시 표 비교) / historical_basis(행위일 시행본·부칙 근거) / filing_lineage(제공 정정대상 최초제출일·회차 대조) / option_review(옵션 문언 및 동일 정정표 전후 셀 비교) / integrated_review(제공 공시·계보·옵션·발행일 개인별 보유자료의 일치 및 비례 검토). 서식 현행성·적용례 미확정.",
+    schema: FssDisclosureFormSchema,
+    handler: fssDisclosureForm
+  },
 
   // === 메타 도구 (lite 프로필용) ===
   {
@@ -883,6 +898,38 @@ export function findOversizedArg(value: unknown, key = "", depth = 0): string | 
   return null
 }
 
+/** FSS tables contain long value cells and correction headers. Keep the exception
+ * scoped to this tool and exact schema paths, including execute_tool. */
+function fssParams(name: string, args: unknown): unknown {
+  if (name === "fss_disclosure_form") return args
+  if (name === "execute_tool" && args && typeof args === "object" && "tool_name" in args && args.tool_name === "fss_disclosure_form" && "params" in args) return args.params
+  return undefined
+}
+export function findToolOversizedArg(name: string, args: unknown): string | null {
+  const params = fssParams(name, args)
+  if (params === undefined) return findOversizedArg(args)
+  let nodes = 0, chars = 0
+  function walk(v: unknown, path: string, depth: number): string | null {
+    if (++nodes > 100_000 || depth > 16) return "FSS input complexity limit"
+    if (typeof v === "string") {
+      chars += v.length
+      if (chars > 400_000) return "FSS total text limit (400000 characters)"
+      const key = path.split(".").at(-1) ?? ""
+      const limit = /^(?:(?:filing|before|after)\.)?rows\.\[\]\.\[\]\.value$/.test(path) ? 24_000
+        : /^(?:lineage\.)?records\.\[\]\.header_excerpt$/.test(path) ? 12_000
+        : LONG_ARG_KEYS.has(key) ? MAX_TEXT_ARG_CHARS : SHORT_ARG_KEYS.has(key) ? MAX_SHORT_ARG_CHARS : MAX_ARG_CHARS
+      return v.length > limit ? `${path} ${v.length}자 (상한 ${limit}자)` : null
+    }
+    if (v === null || typeof v !== "object") return null
+    for (const [k, child] of Object.entries(v)) {
+      const hit = walk(child, path + (path ? "." : "") + (Array.isArray(v) ? "[]" : k), depth + 1)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(params, "", 0)
+}
+
 /** 출력 최종 게이트: 키 마스킹 → 길이 절단 (마스킹이 길이를 늘리지 않으므로 이 순서가 안전) */
 function finalizeText(text: string, maxChars: number, args?: Record<string, unknown>): string {
   return truncateResponse(maskToolText(text, args), maxChars)
@@ -915,7 +962,7 @@ export function registerTools(
 
       try {
         throwIfRequestCancelled()
-        const oversized = findOversizedArg(args)
+        const oversized = findToolOversizedArg(name, args)
         if (oversized) {
           throw new LawApiError(`인자가 너무 깁니다: ${oversized}`, ErrorCodes.INVALID_PARAM, [
             `조문·별표 번호는 ${MAX_SHORT_ARG_CHARS}자, 법령명·검색어는 ${MAX_ARG_CHARS}자, 본문(text)은 ${MAX_TEXT_ARG_CHARS}자까지 받습니다. 필요한 부분만 잘라 다시 호출하세요.`,
@@ -924,8 +971,13 @@ export function registerTools(
         const input = tool.schema.parse(args)
         const result = await tool.handler(apiClient, input)
         throwIfRequestCancelled()
+        const raw = result.content.map(content => content.text).join("\n")
+        // Do not return a truncated, invalid JSON document as a successful FSS review.
+        if (fssParams(name, args) !== undefined && raw.trimStart().startsWith("{") && raw.length > executionLimits.maxToolResponseChars) {
+          return {isError:true,content:[{type:"text" as const,text:JSON.stringify({status:"RESPONSE_LIMIT_EXCEEDED",complianceDetermined:false,requiredChars:raw.length,maxChars:executionLimits.maxToolResponseChars,note:"Use narrower supplied evidence or separate review modes. No partial review result returned."})}]}
+        }
         const text = finalizeText(
-          result.content.map(content => content.text).join("\n"),
+          raw,
           executionLimits.maxToolResponseChars,
           args,
         )
