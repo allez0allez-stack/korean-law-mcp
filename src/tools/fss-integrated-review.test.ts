@@ -14,6 +14,7 @@ describe('integrated supplied evidence review',()=>{
  it('blocks missing issue date source',()=>{const p=input();delete p.issue_date_source;expect(reviewIntegrated(p).blockers).toContain('ISSUE_DATE_OWNERSHIP_NOT_ESTABLISHED')})
  it('blocks source hash mismatch',()=>{const p=input();p.option!.source.source_sha256='b'.repeat(64);expect(reviewIntegrated(p).blockers).toContain('OPTION_SOURCE_BINDING_NOT_ESTABLISHED')})
  it('blocks source hash absent from lineage',()=>{const p=input();delete p.lineage.records[1].source_sha256;expect(reviewIntegrated(p).blockers).toContain('FILING_SOURCE_BINDING_NOT_ESTABLISHED')})
+ it('rejects conflicting issue sequence tags',()=>{const p=input();p.filing.rows[1][1].unit='STK_CNT';expect(()=>reviewIntegrated(p)).toThrow('issue sequence')})
  it('rejects wrong issue sequence',()=>{const p=input();p.filing.rows[1][1].value='11';expect(()=>reviewIntegrated(p)).toThrow('issue sequence')})
  it('blocks unresolved correction even with matching supplied records',()=>{const p=input();p.lineage.records.push({rcept_no:'20261105000001',rcept_dt:'20261105',corp_code:issuer,report_nm:'[기재정정]주요사항보고서(전환사채권발행결정)'});expect(reviewIntegrated(p).blockers).toContain('LATEST_SUPPLIED_CANDIDATE_NOT_ESTABLISHED')})
  it('blocks unspecified allocation basis',()=>{const p=input();p.allocation_basis='unknown';expect(reviewIntegrated(p).blockers).toContain('ALLOCATION_DENOMINATOR_NOT_ESTABLISHED')})

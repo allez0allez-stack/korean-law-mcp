@@ -20,3 +20,5 @@ it('compares disclosed share-total percentage without inventing numeric equivale
  const after={...a,rows:[...a.rows,row('주식총수 대비비율(%)','STK_RT','6.03')]}
  const result=compareMezzanineFilings(FilingCompareSchema.parse({mode:'filing_compare',issuer_code:'00000000',before,after}));expect(result.fields.find(f=>f.code==='STK_RT')).toMatchObject({status:'VALUE_CHANGED_REVIEW',before:[{value:'6.04'}],after:[{value:'6.03'}]})
 })
+
+it('rejects conflicting issue sequence tags in comparison',()=>{const x=FilingCompareSchema.parse({mode:'filing_compare',issuer_code:'01437858',before:b,after:{...a,rows:a.rows.map(r=>r[1].dart_code==='SEQ_NO'?[r[0],{...r[1],unit:'STK_CNT'}]:r)}});expect(()=>compareMezzanineFilings(x)).toThrow('Same issue sequence')})

@@ -403,3 +403,5 @@ legal_analysis(mode="amendment_table",
 `integrated_review`는 기존 `filing_review`, `filing_lineage`, 선택적 `option_review` 입력을 중첩하고, `issue_date`, `issue_date_source`, `ownership`(회사코드·회차·기준일·발행주식수·출처·개인별 보유주식수/역할/출처), `allocation_basis`를 받습니다. 접수번호·파일·해시·회차 및 제공 목록의 최신 후보를 대조하고 불일치 시 산술 검토를 보류합니다. 전체 잠재 주식수 기준 명시적 배분이라는 입력 가정에서만 개인별 보유비율과 정확 정수 산술로 비교합니다. 발행일, 실소유, 계약 범위, 정정 목록 완전성 및 법적 적용은 인증하지 않습니다. EB의 CB/BW 규칙 자동 준용을 금지합니다.
 
 공시 검토 호출 안전장치: `fss_disclosure_form` 직접/execute_tool/CLI 경로에서 표 셀 24,000자, 정정 머리말 12,000자, 총 입력 텍스트 400,000자 제한을 적용합니다. MCP 출력 한도 초과 시 잘린 JSON 대신 `RESPONSE_LIMIT_EXCEEDED` 오류를 반환합니다. 통합 검토에서 공시상 납입일 미확보·날짜 코드 충돌·실제 발행일과의 불일치는 추가 검토 사유로 반환합니다.
+
+공시 검토는 접수번호 앞 8자리의 실제 날짜를 검증합니다. 복수 증권종류가 섞인 종류 셀은 거부하며, 동일 셀의 dart_code와 unit이 서로 다른 경우 TAG_CONFLICT로 처리하여 해당 값을 산술 검토에 사용하지 않습니다.

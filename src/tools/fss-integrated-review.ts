@@ -13,7 +13,7 @@ export const IntegratedReviewSchema=z.object({mode:z.literal('integrated_review'
 export function reviewIntegrated(p:z.infer<typeof IntegratedReviewSchema>){
  const f=reviewMezzanineFiling(p.filing),l=reviewFilingLineage(p.lineage)
  const seq=p.filing.rows.flatMap(r=>r.filter(c=>(c.dart_code==='SEQ_NO'||c.unit==='SEQ_NO')&&r.some(x=>!x.dart_code&&!x.unit&&x.value.trim()==='회차')))
- if(seq.length!==1||seq[0].value.trim()!==l.issueSequence||f.instrument!==l.instrument)throw new RangeError('Filing instrument or issue sequence mismatch')
+ if(seq.length!==1||(seq[0].dart_code&&seq[0].unit&&seq[0].dart_code!==seq[0].unit)||seq[0].value.trim()!==l.issueSequence||f.instrument!==l.instrument)throw new RangeError('Filing instrument or issue sequence mismatch')
  const rec=p.lineage.records.find(r=>r.rcept_no===f.rceptNo)
  const bound=!!rec&&rec.issue_sequence===l.issueSequence&&!!f.sourceSha256&&rec.source_sha256===f.sourceSha256&&rec.source_file===f.sourceFile
  const blockers:string[]=[]

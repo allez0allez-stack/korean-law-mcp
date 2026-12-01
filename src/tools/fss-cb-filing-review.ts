@@ -1,7 +1,8 @@
 /** Read-only review of a caller-supplied DART main CB table, not a DART client. */
 import {z} from 'zod'
+import {normalizeDate} from './applicable-law.js'
 const cell=z.object({value:z.string().max(24000),dart_code:z.string().max(64).nullable().optional(),unit:z.string().max(64).nullable().optional(),unit_value:z.string().max(80).nullable().optional()})
-export const MezzanineFilingReviewSchema=z.object({mode:z.literal('filing_review'),version:z.literal('20260930'),instrument:z.enum(['CB','BW','EB']),rcept_no:z.string().regex(/^\d{14}$/),source_file:z.string().min(1).max(256),source_sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),table_index:z.number().int().nonnegative(),rows:z.array(z.array(cell).min(1).max(40)).min(1).max(200)}).strict()
+export const MezzanineFilingReviewSchema=z.object({mode:z.literal('filing_review'),version:z.literal('20260930'),instrument:z.enum(['CB','BW','EB']),rcept_no:z.string().regex(/^\d{14}$/).refine(x=>normalizeDate(x.slice(0,8))===x.slice(0,8)),source_file:z.string().min(1).max(256),source_sha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),table_index:z.number().int().nonnegative(),rows:z.array(z.array(cell).min(1).max(40)).min(1).max(200)}).strict()
 export const CbFilingReviewSchema=MezzanineFilingReviewSchema.extend({instrument:z.literal('CB')})
 type Input=z.infer<typeof MezzanineFilingReviewSchema>
 const normalized=(s:string)=>s.normalize('NFKC').replace(/\s/g,'')
@@ -16,9 +17,9 @@ export function reviewMezzanineFiling(p:Input){
  if(p.instrument==='EB')for(const code of ['ARI_LMT','MIN_PRC','MIN_RSN','CTR_LMT','SSL_YN','MOR_OFR','STK_RT'])delete defs[code]
 
  if(p.rows.reduce((n,r)=>n+r.reduce((m,c)=>m+c.value.length,0),0)>180000)throw new RangeError('Table text exceeds review limit')
- const candidates=(code:string)=>p.rows.flatMap((r,row)=>r.flatMap((c,col)=>c.dart_code===code||c.unit===code?[{row,col,value:c.value,unitValue:c.unit_value??null,labels:r.filter(x=>!x.dart_code&&!x.unit).map(x=>x.value)}]:[]))
- const kind=candidates('PL_KND');if(kind.length!==1||!normalized(kind[0].value).includes(security)||!kind[0].labels.some(l=>normalized(l).includes('사채의종류')))throw new RangeError('Requested instrument main table identity not established')
- const fields=Object.entries(defs).map(([code,label])=>{const found=candidates(code);const matched=found.filter(c=>c.labels.some(l=>normalized(l).includes(label)));const v=matched.length===1&&found.length===1?matched[0]:undefined;return {code,label,state:found.length>1?'AMBIGUOUS':!found.length?'NOT_IN_SUPPLIED_TABLE':!v?'LABEL_MISMATCH':!v.value.trim()||/^(?:-|—|–)$/.test(v.value.trim())?'DASH_OR_EMPTY':'VALUE_PRESENT',evidence:found}})
+ const candidates=(code:string)=>p.rows.flatMap((r,row)=>r.flatMap((c,col)=>c.dart_code===code||c.unit===code?[{row,col,value:c.value,unitValue:c.unit_value??null,tagConflict:!!c.dart_code&&!!c.unit&&c.dart_code!==c.unit,labels:r.filter(x=>!x.dart_code&&!x.unit).map(x=>x.value)}]:[]))
+ const kind=candidates('PL_KND');if(kind.length!==1||kind[0].tagConflict||!normalized(kind[0].value).includes(security)||['전환사채','신주인수권부사채','교환사채'].filter(x=>normalized(kind[0].value).includes(x)).length!==1||!kind[0].labels.some(l=>normalized(l).includes('사채의종류')))throw new RangeError('Requested instrument main table identity not established')
+ const fields=Object.entries(defs).map(([code,label])=>{const found=candidates(code);const matched=found.filter(c=>c.labels.some(l=>normalized(l).includes(label)));const v=matched.length===1&&found.length===1?matched[0]:undefined;return {code,label,state:found.some(c=>c.tagConflict)?'TAG_CONFLICT':found.length>1?'AMBIGUOUS':!found.length?'NOT_IN_SUPPLIED_TABLE':!v?'LABEL_MISMATCH':!v.value.trim()||/^(?:-|—|–)$/.test(v.value.trim())?'DASH_OR_EMPTY':'VALUE_PRESENT',evidence:found}})
  const value=(code:string)=>{const f=fields.find(x=>x.code===code);return f?.state==='VALUE_PRESENT'?f.evidence[0].value.trim():undefined}
  const checks:{id:string;status:string;detail:object}[]=[]
  const flag=(id:string,status:string,detail:object={})=>checks.push({id,status,detail})
